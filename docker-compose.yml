@@ -1,0 +1,64 @@
+version: '3.8'
+
+services:
+  mongodb:
+    image: mongo:6.0
+    container_name: invoice_mongodb
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: password
+      MONGO_INITDB_DATABASE: invoice_extraction
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+      - mongo_config:/data/configdb
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --eval \"db.runCommand({ping:1})\" --quiet localhost:27017 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    image: sillar/invoice-manager:backend
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: invoice_backend
+    environment:
+      FLASK_ENV: production
+      FLASK_APP: app.py
+      MONGO_URI: mongodb://admin:password@mongodb:27017/invoice_extraction?authSource=admin
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+    ports:
+      - "5000:5000"
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    volumes:
+      - ./backend/uploads:/app/uploads
+    command: gunicorn --bind 0.0.0.0:5000 --timeout 120 app:app
+
+  frontend:
+    image: sillar/invoice-manager:frontend
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: invoice_frontend
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    environment:
+      REACT_APP_API_URL: http://backend:5000/api
+    volumes:
+      # Mount the full nginx config into conf.d/default.conf to match the Dockerfile
+      - ./frontend/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+
+volumes:
+  mongo_data:
+  mongo_config:
+
+networks:
+  default:
+    name: invoice-network
